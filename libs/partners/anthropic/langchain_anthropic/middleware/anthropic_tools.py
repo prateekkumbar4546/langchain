@@ -220,6 +220,7 @@ class _StateClaudeFileToolMiddleware(AgentMiddleware):
             old_str: str | None = None,
             new_str: str | None = None,
             insert_line: int | None = None,
+            insert_text: str | None = None,
             new_path: str | None = None,
             view_range: list[int] | None = None,
         ) -> Command | str:
@@ -233,6 +234,9 @@ class _StateClaudeFileToolMiddleware(AgentMiddleware):
                 old_str: String to replace for str_replace command.
                 new_str: Replacement string for str_replace command.
                 insert_line: Line number for insert command.
+                insert_text: Text to insert for the memory tool's insert
+                    command. The text editor tool sends this as `new_str`;
+                    both spellings are accepted.
                 new_path: New path for rename command.
                 view_range: Line range `[start, end]` for view command.
 
@@ -251,6 +255,8 @@ class _StateClaudeFileToolMiddleware(AgentMiddleware):
                 args["new_str"] = new_str
             if insert_line is not None:
                 args["insert_line"] = insert_line
+            if insert_text is not None:
+                args["insert_text"] = insert_text
             if new_path is not None:
                 args["new_path"] = new_path
             if view_range is not None:
@@ -488,7 +494,11 @@ class _StateClaudeFileToolMiddleware(AgentMiddleware):
         """Handle insert command."""
         path = args["path"]
         insert_line = args["insert_line"]
-        text_to_insert = args["new_str"]
+        # The memory tool sends `insert_text`; the text editor sends `new_str`.
+        text_to_insert = args.get("insert_text", args.get("new_str"))
+        if text_to_insert is None:
+            msg = "insert command requires `insert_text` (memory) or `new_str`"
+            raise ValueError(msg)
 
         normalized_path = _validate_path(path, allowed_prefixes=self.allowed_prefixes)
 
@@ -724,6 +734,7 @@ class _FilesystemClaudeFileToolMiddleware(AgentMiddleware):
             old_str: str | None = None,
             new_str: str | None = None,
             insert_line: int | None = None,
+            insert_text: str | None = None,
             new_path: str | None = None,
             view_range: list[int] | None = None,
         ) -> Command | str:
@@ -737,6 +748,9 @@ class _FilesystemClaudeFileToolMiddleware(AgentMiddleware):
                 old_str: String to replace for `str_replace` command.
                 new_str: Replacement string for `str_replace` command.
                 insert_line: Line number for insert command.
+                insert_text: Text to insert for the memory tool's insert
+                    command. The text editor tool sends this as `new_str`;
+                    both spellings are accepted.
                 new_path: New path for rename command.
                 view_range: Line range `[start, end]` for view command.
 
@@ -755,6 +769,8 @@ class _FilesystemClaudeFileToolMiddleware(AgentMiddleware):
                 args["new_str"] = new_str
             if insert_line is not None:
                 args["insert_line"] = insert_line
+            if insert_text is not None:
+                args["insert_text"] = insert_text
             if new_path is not None:
                 args["new_path"] = new_path
             if view_range is not None:
@@ -992,7 +1008,11 @@ class _FilesystemClaudeFileToolMiddleware(AgentMiddleware):
         """Handle insert command."""
         path = args["path"]
         insert_line = args["insert_line"]
-        text_to_insert = args["new_str"]
+        # The memory tool sends `insert_text`; the text editor sends `new_str`.
+        text_to_insert = args.get("insert_text", args.get("new_str"))
+        if text_to_insert is None:
+            msg = "insert command requires `insert_text` (memory) or `new_str`"
+            raise ValueError(msg)
 
         full_path = self._validate_and_resolve_path(path)
 

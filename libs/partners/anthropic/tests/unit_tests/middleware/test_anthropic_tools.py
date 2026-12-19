@@ -11,6 +11,7 @@ from langgraph.types import Command
 
 from langchain_anthropic.middleware.anthropic_tools import (
     AnthropicToolsState,
+    FilesystemClaudeMemoryMiddleware,
     FilesystemClaudeTextEditorMiddleware,
     StateClaudeMemoryMiddleware,
     StateClaudeTextEditorMiddleware,
@@ -391,6 +392,78 @@ class TestFilesystemRenameViaToolDispatch:
             assert isinstance(result, Command)
             assert not (Path(root) / "old.txt").exists()
             assert (Path(root) / "new.txt").read_text() == "hello"
+
+
+class TestMemoryInsertText:
+    """Memory tool `insert` sends `insert_text`, not `new_str`."""
+
+    def test_filesystem_memory_insert_via_tool_dispatch(self) -> None:
+        """Regression: `insert_text` was dropped, raising `KeyError: 'new_str'`."""
+        with tempfile.TemporaryDirectory() as root:
+            memories = Path(root) / "memories"
+            memories.mkdir()
+            (memories / "notes.md").write_text("one\ntwo\n")
+            middleware = FilesystemClaudeMemoryMiddleware(root_path=root)
+            (file_tool,) = middleware.tools
+
+            result = file_tool.invoke(
+                {
+                    "command": "insert",
+                    "path": "/memories/notes.md",
+                    "insert_line": 1,
+                    "insert_text": "new line",
+                    "runtime": ToolRuntime(
+                        context=None,
+                        state={},
+                        config={},
+                        stream_writer=lambda _: None,
+                        tool_call_id="tc-insert",
+                        store=None,
+                    ),
+                }
+            )
+
+            assert isinstance(result, Command)
+            assert (memories / "notes.md").read_text() == "one\nnew line\ntwo\n"
+
+    def test_state_memory_insert_with_insert_text(self) -> None:
+        middleware = StateClaudeMemoryMiddleware()
+        state: AnthropicToolsState = {
+            "messages": [],
+            "memory_files": {
+                "/memories/notes.md": {
+                    "content": ["one", "two"],
+                    "created_at": "2025-01-01T00:00:00",
+                    "modified_at": "2025-01-01T00:00:00",
+                }
+            },
+        }
+        args = {
+            "command": "insert",
+            "path": "/memories/notes.md",
+            "insert_line": 1,
+            "insert_text": "new line",
+        }
+        result = middleware._handle_insert(args, state, "test_id")
+        files = result.update.get("memory_files", {})
+        assert files["/memories/notes.md"]["content"] == ["one", "new line", "two"]
+
+    def test_insert_without_text_raises_value_error(self) -> None:
+        """Missing text is a handled `ValueError`, not a run-ending `KeyError`."""
+        middleware = StateClaudeMemoryMiddleware()
+        state: AnthropicToolsState = {
+            "messages": [],
+            "memory_files": {
+                "/memories/notes.md": {
+                    "content": ["one"],
+                    "created_at": "2025-01-01T00:00:00",
+                    "modified_at": "2025-01-01T00:00:00",
+                }
+            },
+        }
+        args = {"command": "insert", "path": "/memories/notes.md", "insert_line": 0}
+        with pytest.raises(ValueError, match="insert command requires"):
+            middleware._handle_insert(args, state, "test_id")
 
 
 class TestSystemMessageHandling:
