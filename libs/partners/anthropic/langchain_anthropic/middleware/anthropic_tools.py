@@ -181,6 +181,17 @@ def _list_directory(files: dict[str, FileData], path: str) -> list[str]:
     return sorted(matching_files)
 
 
+def _write_text_utf8(path: Path, content: str) -> None:
+    """Write `content` as UTF-8 without truncating `path` on encode errors.
+
+    Encoding happens before the file is opened, so unencodable content
+    (e.g. a lone surrogate from a model tool call) raises
+    `UnicodeEncodeError` while the existing file stays intact, instead of
+    `Path.write_text` truncating it first and then failing mid-write.
+    """
+    path.write_bytes(content.encode("utf-8"))
+
+
 class _StateClaudeFileToolMiddleware(AgentMiddleware):
     """Base class for state-based file tool middleware (internal)."""
 
@@ -901,7 +912,7 @@ class _FilesystemClaudeFileToolMiddleware(AgentMiddleware):
 
         # Read file
         try:
-            content = full_path.read_text()
+            content = full_path.read_text(encoding="utf-8")
         except UnicodeDecodeError as e:
             msg = f"Cannot decode file {path}: {e}"
             raise ValueError(msg) from e
@@ -937,7 +948,7 @@ class _FilesystemClaudeFileToolMiddleware(AgentMiddleware):
         full_path.parent.mkdir(parents=True, exist_ok=True)
 
         # Write file
-        full_path.write_text(file_text + "\n")
+        _write_text_utf8(full_path, file_text + "\n")
 
         return Command(
             update={
@@ -964,7 +975,7 @@ class _FilesystemClaudeFileToolMiddleware(AgentMiddleware):
             raise FileNotFoundError(msg)
 
         # Read file
-        content = full_path.read_text()
+        content = full_path.read_text(encoding="utf-8")
 
         # Replace string
         if old_str not in content:
@@ -974,7 +985,7 @@ class _FilesystemClaudeFileToolMiddleware(AgentMiddleware):
         new_content = content.replace(old_str, new_str, 1)
 
         # Write back
-        full_path.write_text(new_content)
+        _write_text_utf8(full_path, new_content)
 
         return Command(
             update={
@@ -1001,7 +1012,7 @@ class _FilesystemClaudeFileToolMiddleware(AgentMiddleware):
             raise FileNotFoundError(msg)
 
         # Read file
-        content = full_path.read_text()
+        content = full_path.read_text(encoding="utf-8")
         lines = content.split("\n")
         # Handle trailing newline
         if lines and lines[-1] == "":
@@ -1019,7 +1030,7 @@ class _FilesystemClaudeFileToolMiddleware(AgentMiddleware):
         new_content = "\n".join(updated_lines)
         if had_trailing_newline:
             new_content += "\n"
-        full_path.write_text(new_content)
+        _write_text_utf8(full_path, new_content)
 
         return Command(
             update={

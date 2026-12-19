@@ -393,6 +393,78 @@ class TestFilesystemRenameViaToolDispatch:
             assert (Path(root) / "new.txt").read_text() == "hello"
 
 
+class TestFilesystemFailedEditPreservesFile:
+    """Unencodable edits must not truncate the existing file."""
+
+    @pytest.mark.parametrize(
+        "args",
+        [
+            {"command": "create", "path": "/notes.txt", "file_text": "\ud83d"},
+            {
+                "command": "str_replace",
+                "path": "/notes.txt",
+                "old_str": "one",
+                "new_str": "\ud83d",
+            },
+            {
+                "command": "insert",
+                "path": "/notes.txt",
+                "insert_line": 1,
+                "new_str": "\ud83d",
+            },
+        ],
+    )
+    def test_unencodable_edit_leaves_file_intact(self, args: dict) -> None:
+        """Regression: `write_text` truncated before the encode error."""
+        with tempfile.TemporaryDirectory() as root:
+            target = Path(root) / "notes.txt"
+            target.write_bytes(b"one\ntwo\n")
+            middleware = FilesystemClaudeTextEditorMiddleware(root_path=root)
+            (file_tool,) = middleware.tools
+
+            result = file_tool.invoke(
+                {
+                    **args,
+                    "runtime": ToolRuntime(
+                        context=None,
+                        state={},
+                        config={},
+                        stream_writer=lambda _: None,
+                        tool_call_id="tc-encode",
+                        store=None,
+                    ),
+                }
+            )
+
+            # The encode error is reported to the model, file untouched.
+            assert isinstance(result, str)
+            assert "surrogates not allowed" in result
+            assert target.read_bytes() == b"one\ntwo\n"
+
+    def test_utf8_content_round_trips(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            middleware = FilesystemClaudeTextEditorMiddleware(root_path=root)
+            (file_tool,) = middleware.tools
+            runtime = ToolRuntime(
+                context=None,
+                state={},
+                config={},
+                stream_writer=lambda _: None,
+                tool_call_id="tc-utf8",
+                store=None,
+            )
+            file_tool.invoke(
+                {
+                    "command": "create",
+                    "path": "/notes.txt",
+                    "file_text": "caf\u00e9 \u2705",
+                    "runtime": runtime,
+                }
+            )
+            expected = "caf\u00e9 \u2705\n".encode()
+            assert (Path(root) / "notes.txt").read_bytes() == expected
+
+
 class TestSystemMessageHandling:
     """Test system message handling in wrap_model_call."""
 
